@@ -100,7 +100,7 @@ export default function PostsPage() {
         <ul className="flex flex-col gap-3">
           {posts.map((post) => (
             <li key={post.id}>
-              <Card>
+              <Card interactive>
                 <h3 className="font-semibold text-slate-900">{post.title}</h3>
                 <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{post.content}</p>
               </Card>

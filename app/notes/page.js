@@ -10,6 +10,7 @@ import Card from '../../components/ui/Card';
 import Spinner from '../../components/ui/Spinner';
 import EmptyState from '../../components/ui/EmptyState';
 import Pagination from '../../components/ui/Pagination';
+import ConfirmDialog from '../../components/ui/ConfirmDialog';
 
 export default function NotesPage() {
   const { ready } = useRequireAuth();
@@ -22,6 +23,7 @@ export default function NotesPage() {
   const [creating, setCreating] = useState(false);
   const [editId, setEditId] = useState(null);
   const [editForm, setEditForm] = useState({ title: '', content: '' });
+  const [deleteId, setDeleteId] = useState(null);
 
   useEffect(() => {
     if (!ready) return;
@@ -75,8 +77,9 @@ export default function NotesPage() {
     }
   }
 
-  async function handleDelete(id) {
-    if (!window.confirm('Delete this note?')) return;
+  async function handleDelete() {
+    const id = deleteId;
+    setDeleteId(null);
     setError('');
     try {
       await apiFetch(`/api/notes/${id}`, { method: 'DELETE' });
@@ -122,7 +125,7 @@ export default function NotesPage() {
         <ul className="flex flex-col gap-3">
           {notes.map((note) => (
             <li key={note.id}>
-              <Card>
+              <Card interactive={editId !== note.id}>
                 {editId === note.id ? (
                   <form onSubmit={handleUpdate} className="flex flex-col gap-3">
                     <Input
@@ -152,7 +155,7 @@ export default function NotesPage() {
                       <Button variant="secondary" size="sm" onClick={() => startEdit(note)}>
                         Edit
                       </Button>
-                      <Button variant="danger" size="sm" onClick={() => handleDelete(note.id)}>
+                      <Button variant="danger" size="sm" onClick={() => setDeleteId(note.id)}>
                         Delete
                       </Button>
                     </div>
@@ -165,6 +168,16 @@ export default function NotesPage() {
       )}
 
       <Pagination page={page} setPage={setPage} meta={meta} />
+
+      <ConfirmDialog
+        open={deleteId !== null}
+        title="Delete this note?"
+        message="This can't be undone."
+        confirmLabel="Delete"
+        danger
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteId(null)}
+      />
     </div>
   );
 }

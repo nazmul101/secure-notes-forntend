@@ -11,15 +11,18 @@ import Badge from '../../components/ui/Badge';
 import Spinner from '../../components/ui/Spinner';
 import EmptyState from '../../components/ui/EmptyState';
 import Pagination from '../../components/ui/Pagination';
+import ConfirmDialog from '../../components/ui/ConfirmDialog';
 
-function usePaginated(buildPath, extraDeps = []) {
+function usePaginated(buildPath, extraDeps = [], enabled = true) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    if (!enabled) return undefined;
+
     let active = true;
 
     function load() {
@@ -43,7 +46,7 @@ function usePaginated(buildPath, extraDeps = []) {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, reloadKey, ...extraDeps]);
+  }, [page, reloadKey, enabled, ...extraDeps]);
 
   function reload() {
     setReloadKey((k) => k + 1);
@@ -56,21 +59,83 @@ function SectionHeading({ children }) {
   return <h2 className="text-lg font-semibold text-slate-900">{children}</h2>;
 }
 
-function Th({ children }) {
-  return <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">{children}</th>;
+function UserNotesPanel({ userId }) {
+  const { page, setPage, data, loading, error } = usePaginated(
+    (p) => `/api/admin/users/${userId}/notes?page=${p}&limit=5`,
+    [userId],
+    Boolean(userId)
+  );
+
+  return (
+    <div className="mt-4 border-t border-slate-200 pt-4">
+      <Alert>{error}</Alert>
+      {loading ? (
+        <Spinner />
+      ) : !data || data.notes.length === 0 ? (
+        <EmptyState>This user has no notes.</EmptyState>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {data.notes.map((note) => (
+            <li key={note.id} className="rounded-md bg-slate-50 p-3">
+              <p className="text-sm font-medium text-slate-900">{note.title}</p>
+              <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{note.content}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Pagination page={page} setPage={setPage} meta={data?.meta} />
+    </div>
+  );
 }
 
-function Td({ children, className = '' }) {
-  return <td className={`px-3 py-2 text-sm text-slate-700 ${className}`}>{children}</td>;
+function UserCard({ user, isEditing, editForm, onEditFormChange, onStartEdit, onCancelEdit, onSubmitEdit, onDelete, expanded, onToggleNotes }) {
+  return (
+    <Card interactive={!isEditing}>
+      {isEditing ? (
+        <form onSubmit={onSubmitEdit} className="flex flex-wrap items-center gap-2">
+          <Input className="w-40" value={editForm.name} onChange={(e) => onEditFormChange((f) => ({ ...f, name: e.target.value }))} required />
+          <Select className="w-28" value={editForm.role} onChange={(e) => onEditFormChange((f) => ({ ...f, role: e.target.value }))}>
+            <option value="user">user</option>
+            <option value="admin">admin</option>
+          </Select>
+          <Input className="w-48" value={editForm.interests} onChange={(e) => onEditFormChange((f) => ({ ...f, interests: e.target.value }))} />
+          <Button type="submit" size="sm">Save</Button>
+          <Button type="button" variant="secondary" size="sm" onClick={onCancelEdit}>Cancel</Button>
+        </form>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="font-medium text-slate-900">{user.name}</p>
+              <p className="text-sm text-slate-500">{user.email}</p>
+            </div>
+            <Badge tone={user.role === 'admin' ? 'indigo' : 'slate'}>{user.role}</Badge>
+          </div>
+          <p className="mt-2 text-sm text-slate-600">{user.interests.join(', ') || '—'}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button variant="secondary" size="sm" onClick={onStartEdit}>Edit</Button>
+            <Button variant="danger" size="sm" onClick={onDelete}>Delete</Button>
+            <Button variant="secondary" size="sm" onClick={onToggleNotes}>
+              {expanded ? 'Hide notes' : 'View notes'}
+            </Button>
+          </div>
+          {expanded && <UserNotesPanel userId={user.id} />}
+        </>
+      )}
+    </Card>
+  );
 }
 
-function UsersSection({ onViewPosts }) {
+function UsersSection() {
   const { page, setPage, data, loading, error, reload } = usePaginated((p) => `/api/admin/users?page=${p}&limit=10`);
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'user', interests: '' });
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const [editId, setEditId] = useState(null);
   const [editForm, setEditForm] = useState({ name: '', role: 'user', interests: '' });
+  const [actionError, setActionError] = useState('');
+  const [deleteId, setDeleteId] = useState(null);
+  const [expandedId, setExpandedId] = useState(null);
 
   async function handleCreate(e) {
     e.preventDefault();
@@ -98,6 +163,7 @@ function UsersSection({ onViewPosts }) {
 
   async function handleUpdate(e) {
     e.preventDefault();
+    setActionError('');
     try {
       const interests = editForm.interests.split(',').map((s) => s.trim()).filter(Boolean);
       await apiFetch(`/api/admin/users/${editId}`, {
@@ -107,18 +173,24 @@ function UsersSection({ onViewPosts }) {
       setEditId(null);
       reload();
     } catch (err) {
-      window.alert(err.message);
+      setActionError(err.message);
     }
   }
 
-  async function handleDelete(id) {
-    if (!window.confirm('Delete this user?')) return;
+  async function handleDelete() {
+    const id = deleteId;
+    setDeleteId(null);
+    setActionError('');
     try {
       await apiFetch(`/api/admin/users/${id}`, { method: 'DELETE' });
       reload();
     } catch (err) {
-      window.alert(err.message);
+      setActionError(err.message);
     }
+  }
+
+  function toggleNotes(userId) {
+    setExpandedId((current) => (current === userId ? null : userId));
   }
 
   return (
@@ -139,6 +211,7 @@ function UsersSection({ onViewPosts }) {
         </Button>
       </form>
       <Alert>{createError}</Alert>
+      <Alert>{actionError}</Alert>
       <Alert>{error}</Alert>
 
       {loading ? (
@@ -146,85 +219,177 @@ function UsersSection({ onViewPosts }) {
       ) : !data || data.users.length === 0 ? (
         <EmptyState>No users found.</EmptyState>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200">
-                <Th>Name</Th>
-                <Th>Email</Th>
-                <Th>Role</Th>
-                <Th>Interests</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {data.users.map((user) => (
-                <tr key={user.id}>
-                  {editId === user.id ? (
-                    <Td className="py-3" colSpan={5}>
-                      <form onSubmit={handleUpdate} className="flex flex-wrap items-center gap-2">
-                        <Input className="w-40" value={editForm.name} onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))} required />
-                        <Select className="w-28" value={editForm.role} onChange={(e) => setEditForm((f) => ({ ...f, role: e.target.value }))}>
-                          <option value="user">user</option>
-                          <option value="admin">admin</option>
-                        </Select>
-                        <Input className="w-48" value={editForm.interests} onChange={(e) => setEditForm((f) => ({ ...f, interests: e.target.value }))} />
-                        <Button type="submit" size="sm">Save</Button>
-                        <Button type="button" variant="secondary" size="sm" onClick={() => setEditId(null)}>Cancel</Button>
-                      </form>
-                    </Td>
-                  ) : (
-                    <>
-                      <Td className="font-medium text-slate-900">{user.name}</Td>
-                      <Td>{user.email}</Td>
-                      <Td>
-                        <Badge tone={user.role === 'admin' ? 'indigo' : 'slate'}>{user.role}</Badge>
-                      </Td>
-                      <Td>{user.interests.join(', ') || '—'}</Td>
-                      <Td>
-                        <div className="flex flex-wrap gap-2">
-                          <Button variant="secondary" size="sm" onClick={() => startEdit(user)}>Edit</Button>
-                          <Button variant="danger" size="sm" onClick={() => handleDelete(user.id)}>Delete</Button>
-                          <Button variant="secondary" size="sm" onClick={() => onViewPosts(user.id)}>View posts</Button>
-                        </div>
-                      </Td>
-                    </>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="flex flex-col gap-3">
+          {data.users.map((user) => (
+            <li key={user.id}>
+              <UserCard
+                user={user}
+                isEditing={editId === user.id}
+                editForm={editForm}
+                onEditFormChange={setEditForm}
+                onStartEdit={() => startEdit(user)}
+                onCancelEdit={() => setEditId(null)}
+                onSubmitEdit={handleUpdate}
+                onDelete={() => setDeleteId(user.id)}
+                expanded={expandedId === user.id}
+                onToggleNotes={() => toggleNotes(user.id)}
+              />
+            </li>
+          ))}
+        </ul>
       )}
 
       <Pagination page={page} setPage={setPage} meta={data?.meta} />
+
+      <ConfirmDialog
+        open={deleteId !== null}
+        title="Delete this user?"
+        message="This can't be undone."
+        confirmLabel="Delete"
+        danger
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteId(null)}
+      />
     </Card>
   );
 }
 
-function NotesSection() {
-  const { page, setPage, data, loading, error } = usePaginated((p) => `/api/admin/notes?page=${p}&limit=10`);
+function AllNotesSection() {
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const { page, setPage, data, loading, error, reload } = usePaginated(
+    (p) => `/api/admin/notes?page=${p}&limit=10${query ? `&q=${encodeURIComponent(query)}` : ''}`,
+    [query]
+  );
+  const [editId, setEditId] = useState(null);
+  const [editForm, setEditForm] = useState({ title: '', content: '' });
+  const [actionError, setActionError] = useState('');
+  const [deleteId, setDeleteId] = useState(null);
+
+  function handleSearch(e) {
+    e.preventDefault();
+    setPage(1);
+    setQuery(search.trim());
+  }
+
+  function startEdit(note) {
+    setEditId(note.id);
+    setEditForm({ title: note.title, content: note.content });
+  }
+
+  async function handleUpdate(e) {
+    e.preventDefault();
+    setActionError('');
+    try {
+      await apiFetch(`/api/admin/notes/${editId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(editForm),
+      });
+      setEditId(null);
+      reload();
+    } catch (err) {
+      setActionError(err.message);
+    }
+  }
+
+  async function handleDelete() {
+    const id = deleteId;
+    setDeleteId(null);
+    setActionError('');
+    try {
+      await apiFetch(`/api/admin/notes/${id}`, { method: 'DELETE' });
+      reload();
+    } catch (err) {
+      setActionError(err.message);
+    }
+  }
+
   return (
     <Card className="flex flex-col gap-4">
       <SectionHeading>All notes</SectionHeading>
+
+      <form onSubmit={handleSearch} className="flex gap-2">
+        <Input
+          placeholder="Search notes by title or content..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="flex-1"
+        />
+        <Button type="submit" variant="secondary">Search</Button>
+        {query && (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              setSearch('');
+              setQuery('');
+              setPage(1);
+            }}
+          >
+            Clear
+          </Button>
+        )}
+      </form>
+
+      <Alert>{actionError}</Alert>
       <Alert>{error}</Alert>
       {loading ? (
         <Spinner />
       ) : !data || data.notes.length === 0 ? (
-        <EmptyState>No notes found.</EmptyState>
+        <EmptyState>{query ? `No notes match "${query}".` : 'No notes found.'}</EmptyState>
       ) : (
         <ul className="flex flex-col gap-3">
           {data.notes.map((note) => (
-            <li key={note.id} className="rounded-md border border-slate-200 p-3">
-              <p className="text-sm font-medium text-slate-900">
-                {note.title} <span className="font-normal text-slate-400">— owner {note.ownerId}</span>
-              </p>
-              <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{note.content}</p>
+            <li
+              key={note.id}
+              className="rounded-md border border-slate-200 p-3 transition-shadow hover:shadow-sm"
+            >
+              {editId === note.id ? (
+                <form onSubmit={handleUpdate} className="flex flex-col gap-2">
+                  <Input
+                    value={editForm.title}
+                    onChange={(e) => setEditForm((f) => ({ ...f, title: e.target.value }))}
+                    required
+                  />
+                  <textarea
+                    className="block w-full rounded-md border-0 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 focus:ring-2 focus:ring-inset focus:ring-indigo-600"
+                    rows={3}
+                    value={editForm.content}
+                    onChange={(e) => setEditForm((f) => ({ ...f, content: e.target.value }))}
+                    required
+                  />
+                  <div className="flex gap-2">
+                    <Button type="submit" size="sm">Save</Button>
+                    <Button type="button" variant="secondary" size="sm" onClick={() => setEditId(null)}>Cancel</Button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <p className="text-sm font-medium text-slate-900">
+                    {note.title} <span className="font-normal text-slate-400">— owner {note.ownerId}</span>
+                  </p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{note.content}</p>
+                  <div className="mt-2 flex gap-2">
+                    <Button variant="secondary" size="sm" onClick={() => startEdit(note)}>Edit</Button>
+                    <Button variant="danger" size="sm" onClick={() => setDeleteId(note.id)}>Delete</Button>
+                  </div>
+                </>
+              )}
             </li>
           ))}
         </ul>
       )}
       <Pagination page={page} setPage={setPage} meta={data?.meta} />
+
+      <ConfirmDialog
+        open={deleteId !== null}
+        title="Delete this note?"
+        message="This can't be undone."
+        confirmLabel="Delete"
+        danger
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteId(null)}
+      />
     </Card>
   );
 }
@@ -242,7 +407,7 @@ function InterestsSection() {
       ) : (
         <ul className="flex flex-col gap-3">
           {data.groups.map((group) => (
-            <li key={group.interest} className="rounded-md border border-slate-200 p-3">
+            <li key={group.interest} className="rounded-md border border-slate-200 p-3 transition-shadow hover:shadow-sm">
               <p className="text-sm font-medium text-slate-900">
                 {group.interest} <span className="font-normal text-slate-400">({group.count})</span>
               </p>
@@ -262,57 +427,17 @@ function InterestsSection() {
   );
 }
 
-function UserPostsSection({ userId }) {
-  const { page, setPage, data, loading, error } = usePaginated(
-    (p) => `/api/users/${userId}/posts?page=${p}&limit=10`,
-    [userId]
-  );
-
-  if (!userId) {
-    return (
-      <Card className="flex flex-col gap-4">
-        <SectionHeading>Selected user&apos;s posts</SectionHeading>
-        <EmptyState>Click &quot;View posts&quot; next to a user above.</EmptyState>
-      </Card>
-    );
-  }
-
-  return (
-    <Card className="flex flex-col gap-4">
-      <SectionHeading>Posts by {data?.user?.name || userId}</SectionHeading>
-      <Alert>{error}</Alert>
-      {loading ? (
-        <Spinner />
-      ) : !data || data.posts.length === 0 ? (
-        <EmptyState>This user has no posts.</EmptyState>
-      ) : (
-        <ul className="flex flex-col gap-3">
-          {data.posts.map((post) => (
-            <li key={post.id} className="rounded-md border border-slate-200 p-3">
-              <p className="text-sm font-medium text-slate-900">{post.title}</p>
-              <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">{post.content}</p>
-            </li>
-          ))}
-        </ul>
-      )}
-      <Pagination page={page} setPage={setPage} meta={data?.meta} />
-    </Card>
-  );
-}
-
 export default function AdminPage() {
   const { ready } = useRequireAuth({ role: 'admin' });
-  const [selectedUserId, setSelectedUserId] = useState(null);
 
   if (!ready) return <Spinner label="Checking session..." />;
 
   return (
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-bold text-slate-900">Admin</h1>
-      <UsersSection onViewPosts={setSelectedUserId} />
-      <NotesSection />
+      <UsersSection />
+      <AllNotesSection />
       <InterestsSection />
-      <UserPostsSection userId={selectedUserId} />
     </div>
   );
 }
